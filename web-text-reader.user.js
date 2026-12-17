@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页朗读
 // @namespace    https://userscripts.local/web-text-reader
-// @version      1.12.1
+// @version      1.13.0
 // @description  支持浏览器、Azure、小米 MiMo 与兼容接口，提供朗读高亮、自动滚动、划词入口和快捷键。
 // @match        *://*/*
 // @run-at       document-idle
@@ -55,7 +55,8 @@
   const SPEED_KEY = 'speed';
   const RATES = [0.75, 1, 1.25, 1.5, 2];
   const COMPACT_SETTINGS = '(max-width: 552px), (max-height: 400px)';
-  const START_KEY = 'R';
+  /** Default key combinations, also used when resetting both bindings. */
+  const DEFAULT_KEYS = { start: 'Alt+Shift+R', playback: 'Space' };
   const preference = (key, fallback) => typeof GM_getValue === 'function'
     ? GM_getValue(key, fallback) : fallback;
   const storedVoice = preference(VOICE_KEY, '');
@@ -1511,20 +1512,84 @@
   });
   const selectionPopup = toggleField(quickSettings, '划词按钮', 'selectionPopup',
     '选中文字后，在旁边显示「开始朗读」。', true, () => { if (!selectionPopup.checked) hideSelectionAction(); });
-  const startShortcut = toggleField(quickSettings, '起读快捷键', 'startShortcut',
-    `Alt/Option + Shift + ${START_KEY}：按快速朗读范围起读。`, true, updateShortcutHints);
-  const spaceShortcut = toggleField(quickSettings, '空格起读、暂停与继续', 'spaceShortcut',
-    '选中文字后按空格，从选区开头往下读；没有选区时，空格暂停或继续当前朗读。', true, updateShortcutHints);
+  /** Shortcut settings share the existing settings navigation and save indicator. */
+  const shortcutSettings = settingsPage('shortcuts', '快捷键');
+  /** Active bindings; the old per-action enable preferences are kept separately. */
+  let shortcutKeys = preference('shortcutKeys', DEFAULT_KEYS);
+  /** Recording instructions shared by the two native buttons. */
+  const shortcutHelp = add(shortcutSettings, 'p', '点击当前按键后按下新组合。支持字母、数字、空格和 F1–F12，可搭配修饰键。Esc 取消。');
+  shortcutHelp.className = 'help';
+  shortcutHelp.id = 'reader-shortcut-help';
+
+  /** Convert a supported physical key and its modifiers to one canonical shortcut. */
+  function shortcutFromEvent(event) {
+    /** Unmodified base key, independent of Shift and Option character output. */
+    const key = event.code.replace(/^(?:Key|Digit)/, '');
+    if (!/^(?:[A-Z0-9]|Space|F(?:[1-9]|1[0-2]))$/.test(key)) return '';
+    return (event.ctrlKey ? 'Control+' : '') + (event.altKey ? 'Alt+' : '')
+      + (event.shiftKey ? 'Shift+' : '') + (event.metaKey ? 'Meta+' : '') + key;
+  }
+
+  /** Add an enable switch and a focus-scoped recorder for one reading action. */
+  function shortcutField(action, title, description, enabledKey) {
+    /** Keep earlier versions' on/off settings. */
+    const enabled = toggleField(shortcutSettings, title, enabledKey, description, true, updateShortcutHints);
+    /** Recording never continues after focus leaves the control. */
+    let listening = false;
+    /** Native button so Tab, Enter and Space can reach and activate the recorder. */
+    const record = button(shortcutSettings, '', () => {
+      listening = true;
+      record.textContent = '请按下新组合（Esc 取消）';
+    });
+    record.setAttribute('aria-describedby', shortcutHelp.id);
+    /** Show the committed binding after a save, cancel or reset. */
+    function refresh() {
+      listening = false;
+      record.textContent = `更改${title}：${shortcutKeys[action]}`;
+    }
+    record.addEventListener('blur', refresh);
+    record.addEventListener('keydown', event => {
+      if (!listening || !event.isTrusted || event.isComposing || event.key === 'Tab') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') return refresh();
+      if (event.repeat || ['Shift', 'Alt', 'Control', 'Meta'].includes(event.key)) return;
+      /** Proposed assignment; do not replace either existing binding on conflict. */
+      const next = shortcutFromEvent(event);
+      if (!next || next === shortcutKeys[action === 'start' ? 'playback' : 'start']) {
+        settingsNote.textContent = next ? '另一操作已使用这个组合，请换一组。' : '不支持这个键，请换一组。';
+        return;
+      }
+      shortcutKeys = { ...shortcutKeys, [action]: next };
+      persistSetting('shortcutKeys', shortcutKeys);
+      refresh();
+      updateShortcutHints();
+    });
+    refresh();
+    return { enabled, refresh };
+  }
+
+  /** Start reading using the configured quick-reading range. */
+  const startShortcut = shortcutField('start', '快速起读', '按「快速朗读」中设置的范围朗读当前选区。', 'startShortcut');
+  /** Read onward from a selection, or control playback when no text is selected. */
+  const playbackShortcut = shortcutField('playback', '起读、暂停与继续', '有选区时从选区开头往下读；无选区时暂停或继续。', 'spaceShortcut');
+  button(shortcutSettings, '恢复默认按键', () => {
+    shortcutKeys = DEFAULT_KEYS;
+    persistSetting('shortcutKeys', shortcutKeys);
+    startShortcut.refresh();
+    playbackShortcut.refresh();
+    updateShortcutHints();
+  });
 
   function updateShortcutHints() {
     fromSelection.removeAttribute('aria-keyshortcuts');
     selection.removeAttribute('aria-keyshortcuts');
-    if (supported && startShortcut.checked) {
-      (quickScope.value === 'onward' ? fromSelection : selection).setAttribute('aria-keyshortcuts', `Alt+Shift+${START_KEY}`);
+    if (supported && startShortcut.enabled.checked) {
+      (quickScope.value === 'onward' ? fromSelection : selection).setAttribute('aria-keyshortcuts', shortcutKeys.start);
     }
-    if (supported && spaceShortcut.checked) {
-      fromSelection.setAttribute('aria-keyshortcuts', [fromSelection.getAttribute('aria-keyshortcuts'), 'Space'].filter(Boolean).join(' '));
-      pause.setAttribute('aria-keyshortcuts', 'Space');
+    if (supported && playbackShortcut.enabled.checked) {
+      fromSelection.setAttribute('aria-keyshortcuts', [fromSelection.getAttribute('aria-keyshortcuts'), shortcutKeys.playback].filter(Boolean).join(' '));
+      pause.setAttribute('aria-keyshortcuts', shortcutKeys.playback);
     }
     else pause.removeAttribute('aria-keyshortcuts');
   }
@@ -1588,15 +1653,23 @@
   if (supported) window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && popupRange) hideSelectionAction();
     if (!event.isTrusted || event.defaultPrevented || event.isComposing || settings.open) return;
-    const space = event.code === 'Space' && !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
-    const start = event.code === `Key${START_KEY}` && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey;
-    if ((!space || !spaceShortcut.checked) && (!start || !startShortcut.checked || event.repeat)) return;
+    /** Use exactly the combination shown in settings, including every modifier. */
+    const key = shortcutFromEvent(event);
+    /** Playback and quick start bindings cannot overlap. */
+    const playback = key === shortcutKeys.playback && playbackShortcut.enabled.checked;
+    if (!playback && (key !== shortcutKeys.start || !startShortcut.enabled.checked || event.repeat)) return;
     const path = event.composedPath();
     if (document.designMode === 'on' || path.some(isEditable)) return;
-    if (space) {
-      if (path.some(node => node instanceof Element && node.matches('button,a[href],summary,audio[controls],video[controls],'
-        + '[role~="button"],[role~="checkbox"],[role~="switch"],[role~="radio"],[role~="menuitem"],[role~="tab"],[role~="option"],[role~="slider"]'))) return;
-      /** 当前网页选区；空格不使用上一次保存的选区。 */
+    if (path.some(node => node instanceof Element && node !== pause && node.matches('button,a[href],summary,audio[controls],video[controls],'
+      + '[role~="button"],[role~="checkbox"],[role~="switch"],[role~="radio"],[role~="menuitem"],[role~="tab"],[role~="option"],[role~="slider"]'))) return;
+    if (playback) {
+      if (path.includes(pause)) {
+        if (key === 'Space') return; // Let the native pause button handle Space.
+        event.preventDefault();
+        if (!event.repeat) togglePlayback();
+        return;
+      }
+      /** 当前网页选区；快捷键不使用上一次保存的选区。 */
       const range = selectedRange();
       if (range && !event.repeat) {
         if (playSelection(event, true, range)) event.preventDefault();

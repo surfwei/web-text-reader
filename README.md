@@ -31,7 +31,9 @@ The controls are labeled in Chinese. Use the labels below to find them on screen
 | Read the whole article | Open **网页朗读** and click **读正文** (read article). |
 | Return to the current passage | If scrolling manually has paused automatic following, click **回到朗读处** (return to reading position). |
 
-After selecting text, you can also click **开始朗读** beside it or press **Alt + Shift + R** (**Option + Shift + R** on macOS). Both use the reading range set under **设置 → 快速朗读** (Settings → Quick reading). That range does not affect Space. To leave Space available for a video player, turn off **空格起读、暂停与继续** on the same settings page.
+These are the default keys. To change either binding, open **设置 → 快捷键** (Settings → Shortcuts), click the button showing its current keys, then press the new combination. Press **Esc** to cancel. To leave Space available for a video player, rebind or disable **起读、暂停与继续**. **恢复默认按键** restores both key combinations without changing their switches.
+
+The **快速起读** shortcut defaults to **Alt + Shift + R** (**Option + Shift + R** on macOS). Like the **开始朗读** button beside a selection, it uses the range set under **设置 → 快速朗读** (Settings → Quick reading).
 
 Highlighting and automatic scrolling are independent. Turn off following to keep the page still while playback continues. See the [Chinese glossary](./GLOSSARY.md) for terminology.
 
